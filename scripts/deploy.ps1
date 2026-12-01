@@ -33,9 +33,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
+if ($IsLinux) { . (Join-Path $PSScriptRoot "linux_tools.ps1") }
 
 function Resolve-AdbExecutable {
     param([string]$Requested)
+    if ($IsLinux) { return (Resolve-LinuxAdb -Requested $Requested) }
     if ($Requested) {
         if (Test-Path $Requested) { return (Resolve-Path $Requested).Path }
         $cmd = Get-Command $Requested -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -80,10 +82,10 @@ function Resolve-AdbExecutable {
 }
 
 function Test-HasFirmwarePackage {
-    $manifest = Join-Path $RootDir "firmware\manifest.json"
-    $d = Join-Path $RootDir "firmware\openstationd"
-    $i = Join-Path $RootDir "firmware\OpenStationIME.apk"
-    $l = Join-Path $RootDir "firmware\OpenStationLauncher.apk"
+    $manifest = Join-Path $RootDir "firmware/manifest.json"
+    $d = Join-Path $RootDir "firmware/openstationd"
+    $i = Join-Path $RootDir "firmware/OpenStationIME.apk"
+    $l = Join-Path $RootDir "firmware/OpenStationLauncher.apk"
     return ((Test-Path $manifest) -and (Test-Path $d) -and (Test-Path $i) -and (Test-Path $l))
 }
 
@@ -114,6 +116,7 @@ function Get-ConnectedAdbDevices {
 }
 
 function Resolve-AndroidSdkRoot {
+    if ($IsLinux) { return (Resolve-LinuxAndroidSdk) }
     $candidates = @(
         $env:ANDROID_HOME,
         $env:ANDROID_SDK_ROOT,
@@ -130,6 +133,7 @@ function Resolve-AndroidSdkRoot {
 }
 
 function Resolve-Java17Home {
+    if ($IsLinux) { return (Resolve-LinuxJavaHome) }
     $candidates = New-Object System.Collections.Generic.List[string]
     if ($env:JAVA_HOME) { $candidates.Add($env:JAVA_HOME) }
     $candidates.Add("C:\Android\jdk17")
@@ -499,12 +503,13 @@ if ($Interactive -and -not $DeviceSerial -and ($Transport -ne "ssh" -or -not $Ss
     }
 }
 
-$DaemonBin = "$RootDir\daemon\build\openstationd"
-$BootLogodBin = "$RootDir\daemon\build\bootlogod"
-$ImeApk = "$RootDir\ime\app\build\outputs\apk\debug\app-debug.apk"
-$LauncherApk = "$RootDir\launcher\app\build\outputs\apk\debug\app-debug.apk"
-$BootAnimZip = "$RootDir\firmware\bootanimation.zip"
-$BootLogoImg = "$RootDir\firmware\logo.img"
+$buildDir = if ($IsLinux) { "$RootDir/daemon/build/linux" } else { "$RootDir/daemon/build" }
+$DaemonBin = "$buildDir/openstationd"
+$BootLogodBin = "$buildDir/bootlogod"
+$ImeApk = "$RootDir/ime/app/build/outputs/apk/debug/app-debug.apk"
+$LauncherApk = "$RootDir/launcher/app/build/outputs/apk/debug/app-debug.apk"
+$BootAnimZip = "$RootDir/firmware/bootanimation.zip"
+$BootLogoImg = "$RootDir/firmware/logo.img"
 
 if (-not $UseFirmware -and -not $UsePrebuilt -and -not $SkipBuild) {
     if (-not (Test-HasBuildToolchain) -and (Test-HasFirmwarePackage)) {
@@ -609,35 +614,43 @@ if (-not $SkipBuild) {
     Write-Host "[1/7] Поиск SDK и сборка openstationd, OpenStationIME и OpenStationLauncher..." -ForegroundColor Yellow
     $sdkRoot = Resolve-AndroidSdkRoot
     $javaHome = Resolve-Java17Home
-    $cmakePaths = @(Get-ChildItem "$sdkRoot\cmake\*\bin\cmake.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @("C:\Program Files\CMake\bin\cmake.exe")
-    $cmake = Resolve-FirstTool -Paths $cmakePaths -CommandName "cmake.exe" -HelpMsg "CMake не найден. Установите через Android Studio SDK Manager (CMake 3.22.1) или winget install Kitware.CMake"
-    $ninjaPaths = @(Get-ChildItem "$sdkRoot\cmake\*\bin\ninja.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @(Join-Path (Split-Path -Parent $cmake) "ninja.exe")
-    $ninja = Resolve-FirstTool -Paths $ninjaPaths -CommandName "ninja.exe" -HelpMsg "Ninja не найден. Установите через SDK Manager (CMake включает Ninja) или winget install Ninja-build.Ninja"
-    $ndkCandidates = @($env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT) + @(Get-ChildItem "$sdkRoot\ndk\*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
+    if ($IsLinux) {
+        $cmake = Resolve-FirstTool -Paths (Get-LinuxSdkToolPaths $sdkRoot "cmake") -CommandName "cmake" -HelpMsg "Установите CMake."
+        $ninja = Resolve-FirstTool -Paths (Get-LinuxSdkToolPaths $sdkRoot "ninja") -CommandName "ninja" -HelpMsg "Установите Ninja."
+    } else {
+        $cmakePaths = @(Get-ChildItem "$sdkRoot/cmake/*/bin/cmake.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @("C:\Program Files\CMake\bin\cmake.exe")
+        $cmake = Resolve-FirstTool -Paths $cmakePaths -CommandName "cmake.exe" -HelpMsg "CMake не найден. Установите через Android Studio SDK Manager (CMake 3.22.1) или winget install Kitware.CMake"
+        $ninjaPaths = @(Get-ChildItem "$sdkRoot/cmake/*/bin/ninja.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @(Join-Path (Split-Path -Parent $cmake) "ninja.exe")
+        $ninja = Resolve-FirstTool -Paths $ninjaPaths -CommandName "ninja.exe" -HelpMsg "Ninja не найден. Установите через SDK Manager (CMake включает Ninja) или winget install Ninja-build.Ninja"
+    }
+    $ndkCandidates = @($env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT) + @(Get-ChildItem "$sdkRoot/ndk/*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
     $ndk = $null
     foreach ($nc in $ndkCandidates) {
-        if ($nc -and (Test-Path "$nc\build\cmake\android.toolchain.cmake")) { $ndk = (Resolve-Path $nc).Path; break }
+        if ($nc -and (Test-Path "$nc/build/cmake/android.toolchain.cmake")) { $ndk = (Resolve-Path $nc).Path; break }
     }
-    if (-not $ndk) { throw "Android NDK не найден в $sdkRoot\ndk\*. Установите NDK r26c (26.3.11579264) через SDK Manager или sdkmanager." }
-    $gradlePaths = @(Get-ChildItem "C:\Android\gradle*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
-                   @(Get-ChildItem "C:\Gradle\*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
-                   @("$RootDir\launcher\gradlew.bat")
-    $gradle = Resolve-FirstTool -Paths $gradlePaths -CommandName "gradle.bat" -HelpMsg "Gradle 8.5+ не найден. Установите Gradle (winget install Gradle.Gradle или распакуйте в C:\Android\gradle-8.5)."
+    if (-not $ndk) { throw "Android NDK не найден в $sdkRoot/ndk/*. Установите NDK r26c (26.3.11579264) через SDK Manager или sdkmanager." }
+    if ($IsLinux) {
+        $gradle = Resolve-FirstTool -CommandName "gradle" -HelpMsg "Установите Gradle 8.5 и добавьте его в PATH."
+    } else {
+        $gradlePaths = @(Get-ChildItem "C:\Android\gradle*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
+                       @(Get-ChildItem "C:\Gradle\*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
+                       @("$RootDir/launcher/gradlew.bat")
+        $gradle = Resolve-FirstTool -Paths $gradlePaths -CommandName "gradle.bat" -HelpMsg "Gradle 8.5+ не найден. Установите Gradle (winget install Gradle.Gradle или распакуйте в C:\Android\gradle-8.5)."
+    }
 
     Write-Host "SDK=$sdkRoot | JDK=$javaHome | NDK=$(Split-Path -Leaf $ndk)" -ForegroundColor Gray
 
-    $buildDir = "$RootDir\daemon\build"
-    $needCmakeCfg = (-not (Test-Path "$buildDir\build.ninja"))
+    $needCmakeCfg = (-not (Test-Path "$buildDir/build.ninja"))
     if (-not $needCmakeCfg) {
-        if ((Get-Item "$RootDir\daemon\CMakeLists.txt").LastWriteTime -gt (Get-Item "$buildDir\build.ninja").LastWriteTime) {
+        if ((Get-Item "$RootDir/daemon/CMakeLists.txt").LastWriteTime -gt (Get-Item "$buildDir/build.ninja").LastWriteTime) {
             $needCmakeCfg = $true
         }
     }
     if ($needCmakeCfg) {
         Write-Host "Конфигурирование CMake для arm64-v8a / android-28..." -ForegroundColor Gray
-        & $cmake -S "$RootDir\daemon" -B $buildDir -G Ninja `
+        & $cmake -S "$RootDir/daemon" -B $buildDir -G Ninja `
             "-DCMAKE_MAKE_PROGRAM=$ninja" `
-            "-DCMAKE_TOOLCHAIN_FILE=$ndk\build\cmake\android.toolchain.cmake" `
+            "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" `
             "-DANDROID_ABI=arm64-v8a" `
             "-DANDROID_PLATFORM=android-28" `
             "-DANDROID_STL=c++_static" `
@@ -646,30 +659,31 @@ if (-not $SkipBuild) {
     }
 
     $localXlamAsar = if ($env:LOCALAPPDATA) { "$env:LOCALAPPDATA\Programs\YandexMusicMod-XLam\resources\app.asar" } else { "" }
-    if ((-not (Test-Path "$RootDir\assets\ym_app.tar.gz")) -and (Test-Path "$RootDir\scripts\prepare_ym_app.py") -and $localXlamAsar -and (Test-Path $localXlamAsar)) {
+    if ((-not (Test-Path "$RootDir/assets/ym_app.tar.gz")) -and (Test-Path "$RootDir/scripts/prepare_ym_app.py") -and $localXlamAsar -and (Test-Path $localXlamAsar)) {
         Write-Host "Подготовка архива Яндекс Музыки (XLam Mod)..." -ForegroundColor Gray
-        & python "$RootDir\scripts\prepare_ym_app.py"
+        & python "$RootDir/scripts/prepare_ym_app.py"
         if ($LASTEXITCODE -ne 0) { throw "prepare_ym_app.py failed" }
     }
 
     & $cmake --build $buildDir
     if ($LASTEXITCODE -ne 0) { throw "CMake build failed" }
-    $stripExe = Get-ChildItem "$ndk\toolchains\llvm\prebuilt\*\bin\llvm-strip.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $stripName = if ($IsLinux) { "llvm-strip" } else { "llvm-strip.exe" }
+    $stripExe = Get-ChildItem "$ndk/toolchains/llvm/prebuilt/*/bin/$stripName" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($stripExe) {
-        & $stripExe.FullName --strip-unneeded "$buildDir\openstationd"
+        & $stripExe.FullName --strip-unneeded "$buildDir/openstationd"
         if ($LASTEXITCODE -ne 0) { throw "llvm-strip failed" }
-        if (Test-Path "$buildDir\bootlogod") {
-            & $stripExe.FullName --strip-unneeded "$buildDir\bootlogod"
+        if (Test-Path "$buildDir/bootlogod") {
+            & $stripExe.FullName --strip-unneeded "$buildDir/bootlogod"
             if ($LASTEXITCODE -ne 0) { throw "llvm-strip bootlogod failed" }
         }
     }
 
     $env:JAVA_HOME = $javaHome
     $env:ANDROID_HOME = $sdkRoot
-    Push-Location "$RootDir\ime"
+    Push-Location "$RootDir/ime"
     try { & $gradle assembleDebug --no-daemon --console=plain } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "OpenStationIME Gradle build failed" }
-    Push-Location "$RootDir\launcher"
+    Push-Location "$RootDir/launcher"
     try { & $gradle assembleDebug --no-daemon --console=plain } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "OpenStationLauncher Gradle build failed" }
 }
@@ -754,7 +768,7 @@ if ($Interactive -and -not $GeminiApiKey) {
 }
 
 Write-Host "[3/7] Резервное копирование оригинальных системных файлов Яндекса..." -ForegroundColor Yellow
-$BackupLocalDir = "$RootDir\backup"
+$BackupLocalDir = "$RootDir/backup"
 New-Item -ItemType Directory -Force -Path $BackupLocalDir | Out-Null
 
 $remoteBackups = (Invoke-AdbSh @'
@@ -875,15 +889,15 @@ Push-DeviceFile $DaemonBin "/data/local/openstation/openstationd" "755"
 
 Write-Host "Синхронизация моделей Алисы, cacert и плеера Яндекс Музыки..." -ForegroundColor Gray
 $assetSpecs = @(
-    @{ Local = "$RootDir\assets\alice\lib\arm64-v8a\libonnxruntime.so"; Remote = "/data/local/openstation/lib/libonnxruntime.so"; Mode = "755" },
-    @{ Local = "$RootDir\assets\alice\lib\arm64-v8a\libsherpa-onnx-c-api.so"; Remote = "/data/local/openstation/lib/libsherpa-onnx-c-api.so"; Mode = "755" },
-    @{ Local = "$RootDir\assets\alice\models\silero_vad.int8.onnx"; Remote = "/data/local/openstation/models/silero_vad.int8.onnx"; Mode = "644" },
-    @{ Local = "$RootDir\assets\alice\models\ru-vosk-small\encoder.int8.onnx"; Remote = "/data/local/openstation/models/ru-vosk-small/encoder.int8.onnx"; Mode = "644" },
-    @{ Local = "$RootDir\assets\alice\models\ru-vosk-small\decoder.onnx"; Remote = "/data/local/openstation/models/ru-vosk-small/decoder.onnx"; Mode = "644" },
-    @{ Local = "$RootDir\assets\alice\models\ru-vosk-small\joiner.int8.onnx"; Remote = "/data/local/openstation/models/ru-vosk-small/joiner.int8.onnx"; Mode = "644" },
-    @{ Local = "$RootDir\assets\alice\models\ru-vosk-small\tokens.txt"; Remote = "/data/local/openstation/models/ru-vosk-small/tokens.txt"; Mode = "644" },
-    @{ Local = "$RootDir\assets\alice\cacert.pem"; Remote = "/data/local/openstation/cacert.pem"; Mode = "644" },
-    @{ Local = "$RootDir\assets\ym_app.tar.gz"; Remote = "/data/local/openstation/ym_app.tar.gz"; Mode = "644" }
+    @{ Local = "$RootDir/assets/alice/lib/arm64-v8a/libonnxruntime.so"; Remote = "/data/local/openstation/lib/libonnxruntime.so"; Mode = "755" },
+    @{ Local = "$RootDir/assets/alice/lib/arm64-v8a/libsherpa-onnx-c-api.so"; Remote = "/data/local/openstation/lib/libsherpa-onnx-c-api.so"; Mode = "755" },
+    @{ Local = "$RootDir/assets/alice/models/silero_vad.int8.onnx"; Remote = "/data/local/openstation/models/silero_vad.int8.onnx"; Mode = "644" },
+    @{ Local = "$RootDir/assets/alice/models/ru-vosk-small/encoder.int8.onnx"; Remote = "/data/local/openstation/models/ru-vosk-small/encoder.int8.onnx"; Mode = "644" },
+    @{ Local = "$RootDir/assets/alice/models/ru-vosk-small/decoder.onnx"; Remote = "/data/local/openstation/models/ru-vosk-small/decoder.onnx"; Mode = "644" },
+    @{ Local = "$RootDir/assets/alice/models/ru-vosk-small/joiner.int8.onnx"; Remote = "/data/local/openstation/models/ru-vosk-small/joiner.int8.onnx"; Mode = "644" },
+    @{ Local = "$RootDir/assets/alice/models/ru-vosk-small/tokens.txt"; Remote = "/data/local/openstation/models/ru-vosk-small/tokens.txt"; Mode = "644" },
+    @{ Local = "$RootDir/assets/alice/cacert.pem"; Remote = "/data/local/openstation/cacert.pem"; Mode = "644" },
+    @{ Local = "$RootDir/assets/ym_app.tar.gz"; Remote = "/data/local/openstation/ym_app.tar.gz"; Mode = "644" }
 )
 
 $probeLines = @(
@@ -926,8 +940,8 @@ foreach ($sp in $assetSpecs) {
     }
 }
 
-if (Test-Path "$RootDir\assets\ym_app.tar.gz") {
-    $ymTgzHash = (Get-FileHash "$RootDir\assets\ym_app.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
+if (Test-Path "$RootDir/assets/ym_app.tar.gz") {
+    $ymTgzHash = (Get-FileHash "$RootDir/assets/ym_app.tar.gz" -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($ymTgzChanged -or ($ymStamp -ne $ymTgzHash)) {
         Write-Host "Распаковка плеера Яндекс Музыки на устройстве..." -ForegroundColor Gray
         Invoke-AdbSh @"
@@ -1793,7 +1807,7 @@ if ($usbFinalCheck -ne "OK") {
     throw "USB/ADB проверка после Фазы 5c не пройдена: $usbFinalCheck"
 }
 
-$postMiscSh = Join-Path $RootDir "scripts\post_fix_misc.sh"
+$postMiscSh = Join-Path $RootDir "scripts/post_fix_misc.sh"
 if (Test-Path $postMiscSh) {
     $postMiscRaw = ([System.IO.File]::ReadAllText($postMiscSh, [System.Text.UTF8Encoding]::new($false))) -replace "`r`n", "`n"
     $b64PostMisc = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($postMiscRaw))
@@ -1801,7 +1815,7 @@ if (Test-Path $postMiscSh) {
     $miscFixOut = (Invoke-AdbSh "sh /data/local/openstation/post_fix_misc.sh --check" | Out-String).Trim()
     Write-Host "[Wi-Fi/BT misc] $miscFixOut" -ForegroundColor Gray
     if ($miscFixOut -match "RESULT=NEEDS_REPAIR") {
-        Write-Host "[!] Обнаружено несовпадение Wi-Fi/BT DTB (misc). На станции/в веб-интерфейсе появится окно выбора ревизии, либо запустите POST_FIX_MISC.bat." -ForegroundColor Yellow
+        Write-Host "[!] Обнаружено несовпадение Wi-Fi/BT DTB (misc). На станции/в веб-интерфейсе появится окно выбора ревизии, либо запустите скрипт post_fix_misc.ps1." -ForegroundColor Yellow
     }
 }
 
@@ -1830,7 +1844,7 @@ Push-DeviceFile $ImeApk "/data/local/tmp/OpenStationIME.apk"
 Push-DeviceFile $LauncherApk "/data/local/tmp/OpenStationLauncher.apk"
 
 # Запись базового firmware_manifest.json на станцию для точной работы OTA через GitHub
-$localFwManifest = "$RootDir\firmware\manifest.json"
+$localFwManifest = "$RootDir/firmware/manifest.json"
 $daemonHash = (Get-FileHash -Path $DaemonBin -Algorithm SHA256).Hash.ToLowerInvariant()
 $launcherHash = (Get-FileHash -Path $LauncherApk -Algorithm SHA256).Hash.ToLowerInvariant()
 $imeHash = (Get-FileHash -Path $ImeApk -Algorithm SHA256).Hash.ToLowerInvariant()

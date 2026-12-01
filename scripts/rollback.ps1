@@ -13,9 +13,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
+if ($IsLinux) { . (Join-Path $PSScriptRoot "linux_tools.ps1") }
 
 function Resolve-AdbExecutable {
     param([string]$Requested)
+    if ($IsLinux) { return (Resolve-LinuxAdb -Requested $Requested) }
     if ($Requested) {
         if (Test-Path $Requested) { return (Resolve-Path $Requested).Path }
         $cmd = Get-Command $Requested -ErrorAction SilentlyContinue | Select-Object -First 1

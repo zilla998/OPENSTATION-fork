@@ -194,11 +194,24 @@
 4. Если на ПК ещё не установлен `adb.exe`, установщик **сам скачает** официальный Google Platform Tools в `tools\platform-tools\`, проверит контрольные суммы SHA-256 прошивки (`firmware/manifest.json`), сохранит сток в `backup/`, пропишет `Private DNS = dns.comss.one`, прошьёт все компоненты и перезагрузит колонку.
 5. После перезагрузки **отсоедините ПК** — на экране телевизора автоматически откроется **Мастер настройки OpenStation**.
 
+### Linux
+
+Из корня репозитория запустите [`openstation.sh`](openstation.sh). Для установки, отката, ремонта и сборки нужен [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/powershell/scripting/install/linux-overview). Для работы со станцией установите `adb` через пакетный менеджер или добавьте Android SDK Platform Tools в `PATH`. Станции требуется root ADB. По USB проверьте, что `adb devices` показывает статус `device`.
+
+```bash
+bash openstation.sh deploy                                # Выбор устройства ADB
+bash openstation.sh deploy -DeviceSerial 192.168.0.20       # ADB по сети, порт 5555
+bash openstation.sh rollback -DeviceSerial 192.168.0.20     # Восстановление файлов из резервной копии
+bash openstation.sh misc -CheckOnly                         # Проверка Wi-Fi/BT и раздела misc
+```
+
+Для сборки из исходников нужны JDK 17, Gradle 8.5, CMake, Ninja, Android SDK Platform 34 и Android NDK. Укажите каталог SDK в `ANDROID_HOME`, а при необходимости задайте `JAVA_HOME` и `ANDROID_NDK_HOME`. Команда `bash openstation.sh build` соберёт пакет в `firmware/` и обновит `manifest.json`. После сборки установите пакет командой `bash openstation.sh deploy`.
+
 ---
 
 ## 🔌 Полная прошивка через сервисный порт (`FLASH_SERVICE_PORT.bat`)
 
-> Нужно для **чистой установки с нуля**, восстановления из **кирпича (unbrick)** или при отсутствии ADB. Оболочка (`OpenStationLauncher`, `OpenStationIME`, `openstationd`, модели KWS/VAD и Яндекс Музыка) полностью **вшивается внутрь разделов `system` и `vendor`** — работает даже после полного сброса `/data`. Загрузчик и уникальные разделы платы (`bootloader`, `boot`, `cri_data`) **не перезаписываются**.
+> Нужно для **чистой установки с нуля**, восстановления из **кирпича (unbrick)** или при отсутствии ADB. Оболочка (`OpenStationLauncher`, `OpenStationIME`, `openstationd`, модели KWS/VAD и Яндекс Музыка) полностью **вшивается внутрь разделов `system` и `vendor`** — работает даже после полного сброса `/data`. Прошивка сохраняет разделы `bootloader` и `cri_data`.
 
 ### Схема 7-пинового сервисного разъёма
 
@@ -221,6 +234,19 @@
    - **`[4]`** — указать локальный архив `OpenStationMax-ROM-*.zip` вручную.
 4. Скрипт сам проверит драйвер, при отсутствии скачает/найдёт **`OpenStationMax-ROM-v1.2.0.zip`** (с проверкой SHA-256 по [`rom/rom_manifest.json`](rom/rom_manifest.json)), загрузит U-Boot (`boot-g12.py -> aml.img`) и запишет разделы через `update.exe`.
 5. **После завершения обязательно снимите перемычку 6↔3**, переподключите питание и подождите 60–90 секунд — сразу запустится OpenStation Max и **Мастер настройки ТВ ↔ телефон** *(свежие правки сразу прилетят по GitHub OTA)*.
+
+### Сервисный порт в Linux
+
+Установите Python 3 и системную библиотеку libusb 1.0 (пакет `libusb-1.0-0` в Ubuntu/Debian). Подключите станцию по схеме выше и запустите `bash openstation.sh service`. В выводе `driver_installed` показывает наличие libusb, `usb_connected` — наличие WorldCup, а `usb_accessible` — доступ текущего пользователя к устройству. Если устройство найдено, но доступ закрыт, настройте правило udev для `1b8e:c003` и переподключите станцию.
+
+```bash
+bash openstation.sh service --flash                         # Скачать и прошить проверенный ROM
+bash openstation.sh service --flash --rom-dir "/путь/к/ROM" # Прошить распакованный ROM
+bash openstation.sh update-mode --revision 00053            # Войти в Update для YNDX-00053
+bash openstation.sh after-ubt                               # Повторить завершающий этап при необходимости
+```
+
+Команда `service --flash` записывает `boot`, `dtbo`, `odm`, `product`, `vbmeta`, `vendor` и `system`, затем выполняет After UBT. Для записи `misc` укажите ревизию через `--revision 0008`, `--revision 00052` или `--revision 00053`. По умолчанию `misc` пропускается. Графический прошивальщик и меню с очисткой `/data` доступны в Windows.
 
 <details>
 <summary><b>🧱 Пересборка сервисных образов (`vbmeta.img`, `vendor.img`, `system.img`)</b></summary>

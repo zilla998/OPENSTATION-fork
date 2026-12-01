@@ -68,10 +68,12 @@ class FlashWorkflowTests(unittest.TestCase):
     def test_after_ubt_code_one_is_warning_but_other_errors_remain_errors(self):
         for code, expect_warning in ((0, False), (1, True)):
             proc = types.SimpleNamespace(returncode=code, communicate=lambda timeout: (b"", None))
-            with self.subTest(code=code), patch.object(engine.subprocess, "Popen", return_value=proc), patch.object(engine, "emit"):
+            with self.subTest(code=code), patch.object(engine, "IS_LINUX", False), \
+                 patch.object(engine.subprocess, "Popen", return_value=proc), patch.object(engine, "emit"):
                 self.assertEqual(engine.run_after_ubt(), expect_warning)
         proc = types.SimpleNamespace(returncode=2, communicate=lambda timeout: (b"", None))
-        with patch.object(engine.subprocess, "Popen", return_value=proc), patch.object(engine, "emit"):
+        with patch.object(engine, "IS_LINUX", False), \
+             patch.object(engine.subprocess, "Popen", return_value=proc), patch.object(engine, "emit"):
             with self.assertRaisesRegex(RuntimeError, "код 2"):
                 engine.run_after_ubt()
 

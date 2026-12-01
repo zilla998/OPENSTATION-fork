@@ -16,6 +16,7 @@ import argparse
 import ctypes
 from contextlib import contextmanager
 from functools import lru_cache
+from pathlib import Path
 import glob
 import hashlib
 import json
@@ -35,6 +36,7 @@ import zipfile
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
+IS_LINUX = sys.platform.startswith("linux")
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
@@ -49,7 +51,7 @@ _DLL_DIRS = (
     else (os.path.join(SCRIPT_DIR, "Drivers", "x86"), SCRIPT_DIR)
 )
 for _dll_dir in _DLL_DIRS:
-    if os.path.isdir(_dll_dir):
+    if os.name == "nt" and os.path.isdir(_dll_dir):
         if hasattr(os, "add_dll_directory"):
             try:
                 os.add_dll_directory(_dll_dir)
@@ -106,6 +108,8 @@ def hidden_subprocess_kwargs() -> dict:
 
 
 def get_update_exe() -> str:
+    if IS_LINUX:
+        raise FileNotFoundError("Нативный update.exe доступен только на Windows")
     exe = os.path.join(SCRIPT_DIR, "update.exe")
     if os.path.isfile(exe):
         return exe
@@ -117,15 +121,34 @@ def get_update_exe() -> str:
 
 def get_adb_exe() -> str:
     adb = os.path.join(SCRIPT_DIR, "adb", "adb.exe")
-    if os.path.isfile(adb):
+    if os.name == "nt" and os.path.isfile(adb):
         return adb
     return shutil.which("adb") or ""
 
 
 def check_usb_device() -> dict:
-    """Detect Amlogic 1B8E:C003 purely via Windows PnP (never open libusb handles during polling)."""
+    """Detect Amlogic 1B8E:C003 without taking a libusb handle during polling."""
     info = {"usb_connected": False, "usb_stage": "none", "usb_desc": "", "usb_service": "", "usb_status": ""}
-    if os.name == "nt":
+    if IS_LINUX:
+        for device in Path("/sys/bus/usb/devices").glob("*"):
+            try:
+                vendor = (device / "idVendor").read_text().strip().lower()
+                product = (device / "idProduct").read_text().strip().lower()
+                if (vendor, product) != ("1b8e", "c003"):
+                    continue
+                bus = int((device / "busnum").read_text())
+                address = int((device / "devnum").read_text())
+            except (OSError, ValueError):
+                continue
+            node = f"/dev/bus/usb/{bus:03d}/{address:03d}"
+            info.update(
+                usb_connected=True,
+                usb_stage="rom_or_uboot",
+                usb_desc=f"WorldCup 1B8E:C003 ({node})",
+                usb_status="ok" if os.access(node, os.R_OK | os.W_OK) else "permission_denied",
+            )
+            break
+    elif os.name == "nt":
         try:
             ps = (
                 "Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | "
@@ -156,6 +179,8 @@ def check_usb_device() -> dict:
 
 
 def check_worldcup_driver() -> bool:
+    if IS_LINUX:
+        return bool(get_pyusb_backends())
     if os.name != "nt":
         return True
     try:
@@ -206,7 +231,10 @@ def find_local_rom_dir() -> tuple:
         os.path.join(REPO_ROOT, "rom"),
         os.path.join(SCRIPT_DIR, "rom"),
         os.path.join(REPO_ROOT, "boot_out"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "OpenStation", "rom_cache"),
+        os.path.join(
+            linux_cache_dir() if IS_LINUX else os.path.join(os.environ.get("LOCALAPPDATA", ""), "OpenStation"),
+            "rom_cache",
+        ),
     ]
     required = ("vbmeta.img", "vendor.img", "system.img")
     for d in candidates:
@@ -227,12 +255,12 @@ def run_check() -> dict:
     usb_info = check_usb_device()
     adb_info = check_adb_device()
     rom_dir, rom_ver = find_local_rom_dir()
-    tools_ok = os.path.isfile(os.path.join(SCRIPT_DIR, "update.exe")) and os.path.isfile(
-        os.path.join(SCRIPT_DIR, "aml_bundle.img")
-    )
+    driver_ok = check_worldcup_driver()
+    transport_ok = driver_ok if IS_LINUX else os.path.isfile(os.path.join(SCRIPT_DIR, "update.exe"))
+    tools_ok = transport_ok and os.path.isfile(os.path.join(SCRIPT_DIR, "aml_bundle.img"))
     res = {
         "admin": is_admin(),
-        "driver_installed": check_worldcup_driver(),
+        "driver_installed": driver_ok,
         "usb_connected": usb_info["usb_connected"],
         "usb_stage": usb_info["usb_stage"],
         "usb_desc": usb_info["usb_desc"],
@@ -242,11 +270,16 @@ def run_check() -> dict:
         "local_rom_version": rom_ver,
         "tools_ready": tools_ok,
     }
+    if IS_LINUX:
+        res["usb_accessible"] = usb_info["usb_status"] == "ok"
     emit("[CHECK_JSON] " + json.dumps(res, ensure_ascii=False))
     return res
 
 
 def install_driver() -> bool:
+    if IS_LINUX:
+        emit("Для Linux установите системную библиотеку libusb-1.0 и настройте права USB через udev.")
+        return False
     ps1 = os.path.join(REPO_ROOT, "scripts", "install_driver.ps1")
     if os.path.isfile(ps1):
         emit("Установка драйвера WorldCup...")
@@ -621,8 +654,13 @@ def warn_conflicting_usb_tools() -> None:
 
 
 def get_pyusb_backends(preferred_service: str = "") -> list:
-    import usb.backend.libusb0 as libusb0_be
     import usb.backend.libusb1 as libusb1_be
+
+    if IS_LINUX:
+        backend = libusb1_be.get_backend()
+        return [("libusb1", backend)] if backend is not None else []
+
+    import usb.backend.libusb0 as libusb0_be
 
     backends = []
 
@@ -1335,6 +1373,18 @@ def verify_base_compatibility(rom_dir):
 
 
 def run_after_ubt():
+    if IS_LINUX:
+        failed = False
+        for command in ("store init", "amlmmc enc", "setenv silent 0",
+                        "setenv lock 10000000", "setenv avb2 0", "saveenv"):
+            emit(f"[after_ubt] {command}")
+            try:
+                emit(aml_bulkcmd(command))
+            except RuntimeError as ex:
+                failed = True
+                emit(f"[!] {ex}")
+        return failed
+
     batch = os.path.join(SCRIPT_DIR, "after_ubt.bat")
     if not os.path.isfile(batch):
         raise RuntimeError("Не найден обязательный after_ubt.bat")
@@ -1496,25 +1546,40 @@ def resolve_misc_image(revision="auto"):
     raise RuntimeError(f"Отсутствует образ {name}; запись не начата")
 
 
+def linux_cache_dir():
+    default = os.path.expanduser("~/.cache")
+    cache_base = os.environ.get("XDG_CACHE_HOME", default)
+    if not os.path.isabs(cache_base):
+        cache_base = default
+    return os.path.join(cache_base, "openstation")
+
+
 def run_flash(args):
     emit_progress(2, "Проверка подключения и драйвера...")
     if not check_worldcup_driver():
+        if IS_LINUX:
+            raise RuntimeError("Установите системную библиотеку libusb-1.0.")
         if not is_admin():
             raise RuntimeError("Требуются права администратора для установки драйвера WorldCup.")
         if not install_driver():
             raise RuntimeError("Не удалось установить драйвер WorldCup.")
 
     emit_progress(4, "Проверка USB-соединения...")
+    if IS_LINUX and check_usb_device()["usb_status"] == "permission_denied":
+        raise RuntimeError("Нет доступа к USB-устройству WorldCup (1B8E:C003). Проверьте права udev.")
     if not ensure_burn_mode():
         raise RuntimeError("Не удалось подготовить станцию к записи. Данные выше помогут определить причину; запись не начата.")
 
     emit_progress(6, "Подготовка актуальной прошивки...")
+    cache_root = (
+        linux_cache_dir() if IS_LINUX
+        else os.path.join(os.environ.get("LOCALAPPDATA", SCRIPT_DIR), "OpenStation")
+    )
     rom_dir = args.rom_dir or ""
     if rom_dir and not os.path.isdir(rom_dir):
         raise FileNotFoundError("Указанная папка прошивки не существует")
     if not rom_dir:
-        cache_dir = os.path.join(os.environ.get("LOCALAPPDATA", SCRIPT_DIR),
-                                 "OpenStation", "rom_cache")
+        cache_dir = os.path.join(cache_root, "rom_cache")
         rom_dir = download_latest_rom(cache_dir, base_pct=6, span_pct=18)
 
     for req in ("vbmeta.img", "vendor.img", "system.img"):
@@ -1526,7 +1591,7 @@ def run_flash(args):
     verify_rom(rom_dir)
     verify_base_compatibility(rom_dir)
     misc_path = resolve_misc_image(getattr(args, "revision", "auto"))
-    base_dir = os.path.join(os.environ.get("LOCALAPPDATA", SCRIPT_DIR), "OpenStation", "base_199")
+    base_dir = os.path.join(cache_root, "base_199")
     base = prepare_base_partitions(base_dir)
 
     emit_progress(35, "Инициализация eMMC...")
@@ -1581,6 +1646,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="Проверить драйвер, USB и локальный ROM (JSON)")
     parser.add_argument("--install-driver", action="store_true", help="Установить драйвер WorldCup")
     parser.add_argument("--flash", action="store_true", help="Прошить станцию полностью автоматически")
+    parser.add_argument("--after-ubt", action="store_true", help="Выполнить завершающие команды после сервисной прошивки")
     parser.add_argument("--rom-dir", default="", help="Путь к локальной папке с vbmeta.img/vendor.img/system.img")
     parser.add_argument("--download-latest", action="store_true", help="Принудительно скачать свежий ROM с GitHub")
     parser.add_argument("--keep-data", action="store_true", help="Не стирать пользовательские данные (data/cache)")
@@ -1601,6 +1667,16 @@ def main():
         if args.install_driver:
             ok = install_driver()
             return 0 if ok else 1
+        if args.after_ubt:
+            if IS_LINUX:
+                if not check_worldcup_driver():
+                    raise RuntimeError("Установите системную библиотеку libusb-1.0.")
+                if not is_uboot_alive():
+                    raise RuntimeError("Станция должна быть в режиме U-Boot Update для After UBT.")
+            if run_after_ubt():
+                return 1
+            emit("[DONE] Команды выполнены. Загрузка станции ещё не проверена.")
+            return 0
         if args.flash:
             return 3 if run_flash(args) else 0
         parser.print_help()

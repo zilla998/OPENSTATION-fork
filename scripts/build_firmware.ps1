@@ -14,8 +14,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
+if ($IsLinux) { . (Join-Path $PSScriptRoot "linux_tools.ps1") }
 
 function Resolve-AndroidSdkRoot {
+    if ($IsLinux) { return (Resolve-LinuxAndroidSdk) }
     $candidates = @(
         $env:ANDROID_HOME,
         $env:ANDROID_SDK_ROOT,
@@ -32,6 +34,7 @@ function Resolve-AndroidSdkRoot {
 }
 
 function Resolve-Java17Home {
+    if ($IsLinux) { return (Resolve-LinuxJavaHome) }
     $candidates = New-Object System.Collections.Generic.List[string]
     if ($env:JAVA_HOME) { $candidates.Add($env:JAVA_HOME) }
     $candidates.Add("C:\Android\jdk17")
@@ -72,36 +75,45 @@ Write-Host "=== Сборка прошивки OpenStation Max v$Version ===" -Fo
 
 $sdkRoot = Resolve-AndroidSdkRoot
 $javaHome = Resolve-Java17Home
-$cmakePaths = @(Get-ChildItem "$sdkRoot\cmake\*\bin\cmake.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @("C:\Program Files\CMake\bin\cmake.exe")
-$cmake = Resolve-FirstTool -Paths $cmakePaths -CommandName "cmake.exe" -HelpMsg "CMake не найден."
-$ninjaPaths = @(Get-ChildItem "$sdkRoot\cmake\*\bin\ninja.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @(Join-Path (Split-Path -Parent $cmake) "ninja.exe")
-$ninja = Resolve-FirstTool -Paths $ninjaPaths -CommandName "ninja.exe" -HelpMsg "Ninja не найден."
-$ndkCandidates = @($env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT) + @(Get-ChildItem "$sdkRoot\ndk\*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
+if ($IsLinux) {
+    $cmake = Resolve-FirstTool -Paths (Get-LinuxSdkToolPaths $sdkRoot "cmake") -CommandName "cmake" -HelpMsg "Установите CMake."
+    $ninja = Resolve-FirstTool -Paths (Get-LinuxSdkToolPaths $sdkRoot "ninja") -CommandName "ninja" -HelpMsg "Установите Ninja."
+} else {
+    $cmakePaths = @(Get-ChildItem "$sdkRoot/cmake/*/bin/cmake.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @("C:\Program Files\CMake\bin\cmake.exe")
+    $cmake = Resolve-FirstTool -Paths $cmakePaths -CommandName "cmake.exe" -HelpMsg "CMake не найден."
+    $ninjaPaths = @(Get-ChildItem "$sdkRoot/cmake/*/bin/ninja.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) + @(Join-Path (Split-Path -Parent $cmake) "ninja.exe")
+    $ninja = Resolve-FirstTool -Paths $ninjaPaths -CommandName "ninja.exe" -HelpMsg "Ninja не найден."
+}
+$ndkCandidates = @($env:ANDROID_NDK_HOME, $env:ANDROID_NDK_ROOT) + @(Get-ChildItem "$sdkRoot/ndk/*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
 $ndk = $null
 foreach ($nc in $ndkCandidates) {
-    if ($nc -and (Test-Path "$nc\build\cmake\android.toolchain.cmake")) { $ndk = (Resolve-Path $nc).Path; break }
+    if ($nc -and (Test-Path "$nc/build/cmake/android.toolchain.cmake")) { $ndk = (Resolve-Path $nc).Path; break }
 }
-if (-not $ndk) { throw "Android NDK не найден в $sdkRoot\ndk\*." }
-$gradlePaths = @(Get-ChildItem "C:\Android\gradle*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
-               @(Get-ChildItem "C:\Gradle\*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
-               @(Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists\gradle-*\*\*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
-               @("$RootDir\launcher\gradlew.bat")
-$gradle = Resolve-FirstTool -Paths $gradlePaths -CommandName "gradle.bat" -HelpMsg "Gradle не найден."
+if (-not $ndk) { throw "Android NDK не найден в $sdkRoot/ndk/*." }
+if ($IsLinux) {
+    $gradle = Resolve-FirstTool -CommandName "gradle" -HelpMsg "Установите Gradle 8.5 и добавьте его в PATH."
+} else {
+    $gradlePaths = @(Get-ChildItem "C:\Android\gradle*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
+                   @(Get-ChildItem "C:\Gradle\*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
+                   @(Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists\gradle-*\*\*\bin\gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName) +
+                   @("$RootDir/launcher/gradlew.bat")
+    $gradle = Resolve-FirstTool -Paths $gradlePaths -CommandName "gradle.bat" -HelpMsg "Gradle не найден."
+}
 
 Write-Host "SDK=$sdkRoot | JDK=$javaHome | NDK=$(Split-Path -Leaf $ndk)" -ForegroundColor Gray
 
-$buildDir = "$RootDir\daemon\build"
+$buildDir = if ($IsLinux) { "$RootDir/daemon/build/linux" } else { "$RootDir/daemon/build" }
 if ($Clean -and (Test-Path $buildDir)) {
     Remove-Item -Recurse -Force $buildDir
 }
 
-$needCmakeCfg = (-not (Test-Path "$buildDir\build.ninja")) -or
-                ((Get-Item "$RootDir\daemon\CMakeLists.txt").LastWriteTime -gt (Get-Item "$buildDir\build.ninja").LastWriteTime)
+$needCmakeCfg = (-not (Test-Path "$buildDir/build.ninja")) -or
+                ((Get-Item "$RootDir/daemon/CMakeLists.txt").LastWriteTime -gt (Get-Item "$buildDir/build.ninja").LastWriteTime)
 if ($needCmakeCfg) {
     Write-Host "[1/4] Конфигурирование CMake (arm64-v8a / android-28 / Release)..." -ForegroundColor Yellow
-    & $cmake -S "$RootDir\daemon" -B $buildDir -G Ninja `
+    & $cmake -S "$RootDir/daemon" -B $buildDir -G Ninja `
         "-DCMAKE_MAKE_PROGRAM=$ninja" `
-        "-DCMAKE_TOOLCHAIN_FILE=$ndk\build\cmake\android.toolchain.cmake" `
+        "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" `
         "-DANDROID_ABI=arm64-v8a" `
         "-DANDROID_PLATFORM=android-28" `
         "-DANDROID_STL=c++_static" `
@@ -115,12 +127,13 @@ Write-Host "[2/4] Сборка и оптимизация размера openstat
 & $cmake --build $buildDir
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed" }
 
-$stripExe = Get-ChildItem "$ndk\toolchains\llvm\prebuilt\*\bin\llvm-strip.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+$stripName = if ($IsLinux) { "llvm-strip" } else { "llvm-strip.exe" }
+$stripExe = Get-ChildItem "$ndk/toolchains/llvm/prebuilt/*/bin/$stripName" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($stripExe) {
-    & $stripExe.FullName --strip-unneeded "$buildDir\openstationd"
+    & $stripExe.FullName --strip-unneeded "$buildDir/openstationd"
     if ($LASTEXITCODE -ne 0) { throw "llvm-strip failed" }
-    if (Test-Path "$buildDir\bootlogod") {
-        & $stripExe.FullName --strip-unneeded "$buildDir\bootlogod"
+    if (Test-Path "$buildDir/bootlogod") {
+        & $stripExe.FullName --strip-unneeded "$buildDir/bootlogod"
         if ($LASTEXITCODE -ne 0) { throw "llvm-strip bootlogod failed" }
     }
 }
@@ -128,10 +141,10 @@ if ($stripExe) {
 $env:JAVA_HOME = $javaHome
 $env:ANDROID_HOME = $sdkRoot
 
-$fwImePrebuilt = "$RootDir\firmware\OpenStationIME.apk"
+$fwImePrebuilt = "$RootDir/firmware/OpenStationIME.apk"
 if ($RebuildIme -or -not (Test-Path $fwImePrebuilt)) {
     Write-Host "[3/4] Сборка OpenStationIME и OpenStationLauncher..." -ForegroundColor Yellow
-    Push-Location "$RootDir\ime"
+    Push-Location "$RootDir/ime"
     try {
         if ($Clean) {
             & $gradle clean assembleDebug --no-daemon --console=plain
@@ -140,13 +153,13 @@ if ($RebuildIme -or -not (Test-Path $fwImePrebuilt)) {
         }
         if ($LASTEXITCODE -ne 0) { throw "OpenStationIME Gradle build failed" }
     } finally { Pop-Location }
-    $imeSrcPath = "$RootDir\ime\app\build\outputs\apk\debug\app-debug.apk"
+    $imeSrcPath = "$RootDir/ime/app/build/outputs/apk/debug/app-debug.apk"
 } else {
     Write-Host "[3/4] Сборка OpenStationLauncher (OpenStationIME.apk без изменений — сохранён для совместимости OTA v1.3.x)..." -ForegroundColor Yellow
     $imeSrcPath = $fwImePrebuilt
 }
 
-Push-Location "$RootDir\launcher"
+Push-Location "$RootDir/launcher"
 try {
     if ($Clean) {
         & $gradle clean assembleRelease --no-daemon --console=plain
@@ -157,16 +170,16 @@ try {
 } finally { Pop-Location }
 
 Write-Host "[4/4] Упаковка firmware/ и генерация manifest.json (SHA-256)..." -ForegroundColor Yellow
-$fwDir = "$RootDir\firmware"
+$fwDir = "$RootDir/firmware"
 New-Item -ItemType Directory -Force -Path $fwDir | Out-Null
 
 $sources = @(
-    @{ Key = "daemon";        FileName = "openstationd";            Src = "$buildDir\openstationd" },
-    @{ Key = "bootlogod";     FileName = "bootlogod";               Src = "$buildDir\bootlogod" },
-    @{ Key = "launcher";      FileName = "OpenStationLauncher.apk"; Src = "$RootDir\launcher\app\build\outputs\apk\release\app-release.apk" },
+    @{ Key = "daemon";        FileName = "openstationd";            Src = "$buildDir/openstationd" },
+    @{ Key = "bootlogod";     FileName = "bootlogod";               Src = "$buildDir/bootlogod" },
+    @{ Key = "launcher";      FileName = "OpenStationLauncher.apk"; Src = "$RootDir/launcher/app/build/outputs/apk/release/app-release.apk" },
     @{ Key = "ime";           FileName = "OpenStationIME.apk";      Src = $imeSrcPath },
-    @{ Key = "bootanimation"; FileName = "bootanimation.zip";       Src = "$RootDir\firmware\bootanimation.zip" },
-    @{ Key = "bootlogo";      FileName = "logo.img";                Src = "$RootDir\firmware\logo.img" }
+    @{ Key = "bootanimation"; FileName = "bootanimation.zip";       Src = "$RootDir/firmware/bootanimation.zip" },
+    @{ Key = "bootlogo";      FileName = "logo.img";                Src = "$RootDir/firmware/logo.img" }
 )
 
 $filesManifest = [ordered]@{}

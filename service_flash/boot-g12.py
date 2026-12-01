@@ -70,6 +70,8 @@ def resolve_usb_backend():
     be1 = usb.backend.libusb1.get_backend()
     if be1 is not None:
         return be1
+    if sys.platform.startswith("linux"):
+        raise RuntimeError("USB backend не найден. Установите системную библиотеку libusb-1.0.")
     be0 = usb.backend.libusb0.get_backend()
     if be0 is not None:
         return be0
@@ -234,7 +236,11 @@ def boot_single_image(backend, img_path, retries=2):
 
 def main():
     args = parse_cmdline()
-    backend = resolve_usb_backend()
+    try:
+        backend = resolve_usb_backend()
+    except RuntimeError as ex:
+        print(f"[ОШИБКА] {ex}", file=sys.stderr)
+        return 1
     candidates = get_image_candidates(args)
 
     print("====================================================================")

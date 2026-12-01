@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from urllib.error import URLError
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 import sys
 
@@ -16,6 +17,32 @@ class TransportTests(unittest.TestCase):
         mocker = patch.object(f, 'prepare_base_partitions', return_value={name: name for name in f.BASE_PARTITION_FILES})
         mocker.start()
         self.addCleanup(mocker.stop)
+
+    def test_linux_check_uses_sysfs_and_reports_usb_permissions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            device = Path(folder)
+            for name, value in (("idVendor", "1b8e"), ("idProduct", "c003"),
+                                ("busnum", "1"), ("devnum", "12")):
+                (device / name).write_text(value + "\n")
+            with patch.object(f, "IS_LINUX", True), patch.object(f.Path, "glob", return_value=[device]), \
+                 patch.object(f.os, "access", return_value=False) as access, \
+                 patch.object(f, "get_pyusb_backends", return_value=[("libusb1", object())]), \
+                 patch.object(f, "get_adb_exe", return_value=""), patch.object(f.subprocess, "run") as process:
+                result = f.run_check()
+            self.assertTrue(result["tools_ready"])
+            self.assertTrue(result["usb_connected"])
+            self.assertFalse(result["usb_accessible"])
+            access.assert_called_once_with("/dev/bus/usb/001/012", os.R_OK | os.W_OK)
+            process.assert_not_called()
+
+    def test_linux_after_ubt_matches_batch_order_and_continues_on_failure(self):
+        batch = (Path(f.SCRIPT_DIR) / "after_ubt.bat").read_text()
+        expected = [line.split('"')[1] for line in batch.splitlines() if line.startswith("call :run ")]
+        self.assertTrue(expected)
+        with patch.object(f, "IS_LINUX", True), patch.object(f, "emit"), \
+             patch.object(f, "aml_bulkcmd", side_effect=[RuntimeError("USB error")] + ["success"] * (len(expected) - 1)) as send:
+            self.assertTrue(f.run_after_ubt())
+        self.assertEqual([command.args[0] for command in send.call_args_list], expected)
 
     def test_pinned_rom_fallback_matches_published_manifest(self):
         import json
@@ -280,7 +307,7 @@ class TransportTests(unittest.TestCase):
                     return argparse.Namespace(returncode=0, stdout=b'ok', stderr=b'')
                 return argparse.Namespace(returncode=0, stdout=b'', stderr=b'')
 
-            with patch.object(f, 'SCRIPT_DIR', folder), \
+            with patch.object(f, 'SCRIPT_DIR', folder), patch.object(f, 'IS_LINUX', False), \
                  patch.object(f, 'probe_burn_mode', side_effect=[False, False, False, False, False, False, False, True]), \
                  patch.object(f, 'check_usb_device', return_value={'usb_service': 'libusb0'}), \
                  patch.object(f, 'probe_usb_identify', return_value=bootrom), \

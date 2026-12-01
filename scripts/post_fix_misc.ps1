@@ -17,6 +17,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
+if ($IsLinux) { . (Join-Path $PSScriptRoot "linux_tools.ps1") }
 $PostSh = Join-Path $PSScriptRoot "post_fix_misc.sh"
 if (-not (Test-Path $PostSh)) {
     throw "Не найден скрипт: $PostSh"
@@ -24,6 +25,7 @@ if (-not (Test-Path $PostSh)) {
 
 function Resolve-Adb {
     param([string]$Requested)
+    if ($IsLinux) { return (Resolve-LinuxAdb -Requested $Requested) }
     if ($Requested -and (Test-Path $Requested)) { return (Resolve-Path $Requested).Path }
     $cmd = Get-Command adb.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
@@ -58,6 +60,9 @@ if ($DeviceSerial) {
     }
     if ($ready.Count -eq 0) {
         throw "Не найдено ни одного подключённого ADB-устройства. Подключите USB или Ethernet (adb connect <IP>:5555)."
+    }
+    if ($IsLinux -and $ready.Count -gt 1) {
+        throw "Подключено несколько устройств ADB. Укажите -DeviceSerial."
     }
     $DeviceSerial = $ready[0]
 }
