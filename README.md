@@ -4,7 +4,7 @@
 >
 > Передача разделов и полный запуск после прошивки этим установщиком пока не проверены на физической станции. USB-команды и запись в память проверялись в исходном PR; автоматическое завершение проверено с имитацией устройства.
 
-> [Инструкция по USB-установке](docs/INSTALLER.md) · [Ручной запуск и службы](docs/MANUAL_START.md) · [последняя OTA-версия](https://github.com/Olegu621/OPENSTATION/releases/latest).
+> [Инструкция для Linux](README-LINUX.md) · [Инструкция по USB-установке](docs/INSTALLER.md) · [Ручной запуск и службы](docs/MANUAL_START.md) · [последняя OTA-версия](https://github.com/Olegu621/OPENSTATION/releases/latest).
 
 <div align="center">
 
@@ -195,6 +195,8 @@
 5. После перезагрузки **отсоедините ПК** — на экране телевизора автоматически откроется **Мастер настройки OpenStation**.
 
 ### Linux
+
+Пошаговая установка и диагностика описаны в [отдельной инструкции для Linux](README-LINUX.md).
 
 Из корня репозитория запустите [`openstation.sh`](openstation.sh). Для установки, отката, ремонта и сборки нужен [PowerShell 7 (`pwsh`)](https://learn.microsoft.com/powershell/scripting/install/linux-overview). Для работы со станцией установите `adb` через пакетный менеджер или добавьте Android SDK Platform Tools в `PATH`. Станции требуется root ADB. По USB проверьте, что `adb devices` показывает статус `device`.
 

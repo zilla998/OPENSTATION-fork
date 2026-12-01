@@ -855,8 +855,8 @@ done
 '@ | Out-String) -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
 
 # Если бэкап rc_local.sh не сформировался на устройстве, но есть чистый локальный backup/rc_local.sh — залить его на станцию
-if (($remoteBackups -notcontains "rc_local.sh") -and (Test-Path "$BackupLocalDir\rc_local.sh")) {
-    $localRc = (Get-Content -Raw "$BackupLocalDir\rc_local.sh") -replace "`r", ""
+if (($remoteBackups -notcontains "rc_local.sh") -and (Test-Path "$BackupLocalDir/rc_local.sh")) {
+    $localRc = (Get-Content -Raw "$BackupLocalDir/rc_local.sh") -replace "`r", ""
     if ($localRc -and ($localRc -notmatch "OPENSTATION DAEMON START")) {
         $b64Rc = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($localRc))
         Invoke-AdbSh "echo $b64Rc | base64 -d > /data/local/openstation/backup/rc_local.sh && chmod 755 /data/local/openstation/backup/rc_local.sh && sh -n /data/local/openstation/backup/rc_local.sh"
@@ -866,8 +866,8 @@ if (($remoteBackups -notcontains "rc_local.sh") -and (Test-Path "$BackupLocalDir
 
 # Скачать копию бэкапа на ПК (не перезаписывая существующие файлы в backup/)
 foreach ($bf in $remoteBackups) {
-    if (-not (Test-Path "$BackupLocalDir\$bf")) {
-        Pull-DeviceFile "/data/local/openstation/backup/$bf" "$BackupLocalDir\$bf"
+    if (-not (Test-Path "$BackupLocalDir/$bf")) {
+        Pull-DeviceFile "/data/local/openstation/backup/$bf" "$BackupLocalDir/$bf"
     }
 }
 
@@ -1114,8 +1114,8 @@ rm -f /data/local/tmp/openstation_bootanim.zip
 '@).Replace("__NEW_SHA__", $bootAnimHash).Replace("__SYNC_BA__", $(if ($syncBootAnim) { "1" } else { "0" }))
     $baOut = (Invoke-AdbSh $baScript | Out-String).Trim()
     if ($baOut) { Write-Host "  $baOut" -ForegroundColor Gray }
-    if (($baOut -match "BOOTANIM_STOCK_BACKED_UP=") -and (-not (Test-Path "$BackupLocalDir\bootanimation.zip.stock"))) {
-        Pull-DeviceFile "/data/local/openstation/backup/bootanimation.zip.stock" "$BackupLocalDir\bootanimation.zip.stock"
+    if (($baOut -match "BOOTANIM_STOCK_BACKED_UP=") -and (-not (Test-Path "$BackupLocalDir/bootanimation.zip.stock"))) {
+        Pull-DeviceFile "/data/local/openstation/backup/bootanimation.zip.stock" "$BackupLocalDir/bootanimation.zip.stock"
     }
 }
 
@@ -1171,8 +1171,8 @@ rm -f /data/local/tmp/openstation_bootlogod
 '@).Replace("__NEW_SHA__", $bldHash)
     $bldOut = (Invoke-AdbSh $bldScript | Out-String).Trim()
     if ($bldOut) { Write-Host "  $bldOut" -ForegroundColor Gray }
-    if (($bldOut -match "BOOTLOGOD_STOCK_BACKED_UP=") -and (-not (Test-Path "$BackupLocalDir\bootlogod.stock"))) {
-        Pull-DeviceFile "/data/local/openstation/backup/bootlogod.stock" "$BackupLocalDir\bootlogod.stock"
+    if (($bldOut -match "BOOTLOGOD_STOCK_BACKED_UP=") -and (-not (Test-Path "$BackupLocalDir/bootlogod.stock"))) {
+        Pull-DeviceFile "/data/local/openstation/backup/bootlogod.stock" "$BackupLocalDir/bootlogod.stock"
     }
 }
 
@@ -1207,8 +1207,8 @@ rm -f /data/local/tmp/openstation_logo.img
 '@).Replace("__NEW_SHA__", $logoHash).Replace("__LOGO_SZ__", [string]$logoLen)
     $logoOut = (Invoke-AdbSh $logoScript | Out-String).Trim()
     if ($logoOut) { Write-Host "  $logoOut" -ForegroundColor Gray }
-    if (($logoOut -match "LOGO_STOCK_BACKED_UP=") -and (-not (Test-Path "$BackupLocalDir\logo.img.stock"))) {
-        Pull-DeviceFile "/data/local/openstation/backup/logo.img.stock" "$BackupLocalDir\logo.img.stock"
+    if (($logoOut -match "LOGO_STOCK_BACKED_UP=") -and (-not (Test-Path "$BackupLocalDir/logo.img.stock"))) {
+        Pull-DeviceFile "/data/local/openstation/backup/logo.img.stock" "$BackupLocalDir/logo.img.stock"
     }
 }
 
